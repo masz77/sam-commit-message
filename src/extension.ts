@@ -45,6 +45,31 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(generateCommand);
+
+  // Start server on activation to save time later
+  startServerOnActivation();
+}
+
+async function startServerOnActivation(): Promise<void> {
+  const gitExtension = vscode.extensions.getExtension('vscode.git');
+  if (!gitExtension) {
+    return;
+  }
+
+  const git = gitExtension.exports.getAPI(1);
+  if (!git?.repositories?.[0]) {
+    return;
+  }
+
+  const workspaceRoot = git.repositories[0].rootUri.fsPath;
+  const config = vscode.workspace.getConfiguration('commit-message');
+  const cliPath = config.get<string>('cliPath', 'opencode');
+
+  try {
+    await startServer(cliPath, workspaceRoot);
+  } catch {
+    // Silently fail - server will be started when needed
+  }
 }
 
 async function isServerRunning(port: number): Promise<boolean> {
@@ -75,11 +100,8 @@ async function startServer(
   const port = getPortForWorkspace(workspacePath);
 
   if (await isServerRunning(port)) {
-    console.log(`OpenCode server already running on port ${port}`);
     return port;
   }
-
-  console.log(`Starting OpenCode server on port ${port} for ${workspacePath}`);
 
   return new Promise((resolve, reject) => {
     const serverProcess = spawn(
@@ -101,7 +123,6 @@ async function startServer(
 
     serverProcess.stderr?.on('data', (data: Buffer) => {
       const output = data.toString();
-      console.log('Server stderr:', output);
       if (
         !resolved &&
         (output.includes('listening') || output.includes('started'))
@@ -109,10 +130,6 @@ async function startServer(
         resolved = true;
         resolve(port);
       }
-    });
-
-    serverProcess.stdout?.on('data', (data: Buffer) => {
-      console.log('Server stdout:', data.toString());
     });
 
     serverProcess.on('error', (err: Error) => {
@@ -123,8 +140,7 @@ async function startServer(
       }
     });
 
-    serverProcess.on('close', (code: number | null) => {
-      console.log('Server closed with code:', code);
+    serverProcess.on('close', () => {
       servers.delete(workspacePath);
     });
 
@@ -194,7 +210,6 @@ async function generateCommitMessage(): Promise<void> {
     glx: 'opencode/grok-code',
   };
   const model = modelMap[modelShortName] || modelShortName;
-  console.log('Config loaded:', { cliPath, model });
 
   // Show progress
   await vscode.window.withProgress(
@@ -213,7 +228,6 @@ async function generateCommitMessage(): Promise<void> {
         // Call opencode CLI with --attach
         progress.report({ message: 'Generating...' });
         const message = await callOpencodeCLI(cliPath, model, serverUrl, diffStat, diffLines);
-        console.log('Generated message:', message);
 
         if (message) {
           // Set the commit message in the SCM input box
@@ -274,8 +288,6 @@ Rules:
       '-',
     ];
 
-    console.log('Running:', cliPath, args);
-
     const child = spawn(cliPath, args, {
       env: process.env,
       shell: true,
@@ -305,11 +317,6 @@ Rules:
 
     child.on('close', (code) => {
       clearTimeout(timeout);
-      console.log('OpenCode exit code:', code);
-      console.log('OpenCode stdout length:', stdout.length);
-      if (stderr) {
-        console.log('OpenCode stderr:', stderr);
-      }
 
       if (code !== 0) {
         reject(
@@ -334,7 +341,6 @@ Rules:
       }
 
       const message = textParts.join('').trim();
-      console.log('Extracted commit message:', message);
 
       if (!message) {
         reject(new Error('No commit message generated'));
@@ -360,9 +366,7 @@ Rules:
 }
 
 export function deactivate() {
-  // Clean up all server processes
-  for (const [path, server] of servers) {
-    console.log(`Stopping server for ${path}`);
+  for (const [, server] of servers) {
     server.process.kill();
   }
   servers.clear();

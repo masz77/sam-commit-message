@@ -30,7 +30,7 @@
     "commands": [
       {
         "command": "commit-message.generate",
-        "title": "Generate Commit Message",
+        "title": "Gen commit msg using OpenCode free",
         "icon": "$(sparkle)"
       }
     ],
