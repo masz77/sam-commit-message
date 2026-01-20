@@ -4,12 +4,21 @@ import * as http from 'http';
 import * as crypto from 'crypto';
 
 const BASE_PORT = 24192;
+const MAX_RESTART_ATTEMPTS = 3;
+const RESTART_DELAY_MS = 1000;
 
-// Map of workspace path -> { port, process }
-const servers = new Map<string, { port: number; process: ChildProcess }>();
+interface ServerInfo {
+  port: number;
+  process: ChildProcess;
+  workspacePath: string;
+  cliPath: string;
+  restartCount: number;
+}
+
+// Map of workspace path -> ServerInfo
+const servers = new Map<string, ServerInfo>();
 
 function getPortForWorkspace(workspacePath: string): number {
-  // Generate a consistent port based on workspace path hash
   const hash = crypto.createHash('md5').update(workspacePath).digest('hex');
   const offset = parseInt(hash.substring(0, 4), 16) % 1000;
   return BASE_PORT + offset;
@@ -99,8 +108,20 @@ async function startServer(
 ): Promise<number> {
   const port = getPortForWorkspace(workspacePath);
 
+  // Check if server is already running (either ours or external)
   if (await isServerRunning(port)) {
     return port;
+  }
+
+  // Kill any stale server entry
+  const existing = servers.get(workspacePath);
+  if (existing) {
+    try {
+      existing.process.kill();
+    } catch {
+      // ignore
+    }
+    servers.delete(workspacePath);
   }
 
   return new Promise((resolve, reject) => {
@@ -108,7 +129,7 @@ async function startServer(
       cliPath,
       ['serve', '--port', String(port)],
       {
-        cwd: workspacePath, // Start server in the workspace directory!
+        cwd: workspacePath,
         detached: true,
         stdio: ['ignore', 'pipe', 'pipe'],
         env: process.env,
@@ -117,7 +138,14 @@ async function startServer(
 
     serverProcess.unref();
 
-    servers.set(workspacePath, { port, process: serverProcess });
+    const serverInfo: ServerInfo = {
+      port,
+      process: serverProcess,
+      workspacePath,
+      cliPath,
+      restartCount: 0,
+    };
+    servers.set(workspacePath, serverInfo);
 
     let resolved = false;
 
@@ -136,27 +164,71 @@ async function startServer(
       servers.delete(workspacePath);
       if (!resolved) {
         resolved = true;
-        reject(err);
+        if (err.message.includes('ENOENT')) {
+          reject(new Error('OpenCode CLI not found. Install it or set the path in settings.'));
+        } else {
+          reject(new Error(`Server error: ${err.message}`));
+        }
       }
     });
 
-    serverProcess.on('close', () => {
+    serverProcess.on('close', (code) => {
       servers.delete(workspacePath);
+      
+      // Auto-restart on unexpected crash (not during initial startup)
+      if (resolved && code !== 0 && serverInfo.restartCount < MAX_RESTART_ATTEMPTS) {
+        serverInfo.restartCount++;
+        setTimeout(() => {
+          startServer(cliPath, workspacePath).catch(() => {
+            // Silent fail on auto-restart
+          });
+        }, RESTART_DELAY_MS);
+      }
     });
 
-    // Give the server time to start, then check if it's running
+    // Timeout for initial startup
     setTimeout(async () => {
       if (!resolved) {
         if (await isServerRunning(port)) {
           resolved = true;
           resolve(port);
         } else {
+          servers.delete(workspacePath);
+          try {
+            serverProcess.kill();
+          } catch {
+            // ignore
+          }
           resolved = true;
-          reject(new Error('Server failed to start within timeout'));
+          reject(new Error('Server failed to start. Check if OpenCode CLI is installed correctly.'));
         }
       }
-    }, 3000);
+    }, 5000);
   });
+}
+
+async function ensureServer(cliPath: string, workspacePath: string): Promise<number> {
+  const port = getPortForWorkspace(workspacePath);
+  
+  // Quick health check
+  if (await isServerRunning(port)) {
+    return port;
+  }
+  
+  // Server not running, start it
+  return startServer(cliPath, workspacePath);
+}
+
+function stopServer(workspacePath: string): void {
+  const server = servers.get(workspacePath);
+  if (server) {
+    try {
+      server.process.kill();
+    } catch {
+      // ignore
+    }
+    servers.delete(workspacePath);
+  }
 }
 
 async function generateCommitMessage(): Promise<void> {
@@ -220,26 +292,33 @@ async function generateCommitMessage(): Promise<void> {
     },
     async (progress) => {
       try {
-        // Ensure server is running in the workspace directory
-        progress.report({ message: 'Starting server...' });
-        const port = await startServer(cliPath, workspaceRoot);
+        // Ensure server is running
+        progress.report({ message: 'Connecting to server...' });
+        const port = await ensureServer(cliPath, workspaceRoot);
         const serverUrl = `http://127.0.0.1:${port}`;
 
-        // Call opencode CLI with --attach
+        // Generate commit message
         progress.report({ message: 'Generating...' });
         const message = await callOpencodeCLI(cliPath, model, serverUrl, diffStat, diffLines);
 
         if (message) {
-          // Set the commit message in the SCM input box
           repo.inputBox.value = message;
-          vscode.window.showInformationMessage('Commit message generated!');
         }
       } catch (error) {
         const errorMessage =
           error instanceof Error ? error.message : String(error);
-        vscode.window.showErrorMessage(
-          `Failed to generate commit message: ${errorMessage}`
-        );
+        
+        // Provide helpful error messages
+        let userMessage = errorMessage;
+        if (errorMessage.includes('ENOENT') || errorMessage.includes('not found')) {
+          userMessage = 'OpenCode CLI not found. Please install it or configure the path in settings.';
+        } else if (errorMessage.includes('timed out')) {
+          userMessage = 'Request timed out. The server may be overloaded, please try again.';
+        } else if (errorMessage.includes('Server failed')) {
+          userMessage = 'Failed to start OpenCode server. Check that the CLI is installed correctly.';
+        }
+        
+        vscode.window.showErrorMessage(`Commit message: ${userMessage}`);
       }
     }
   );
@@ -275,8 +354,6 @@ Rules:
 - DO NOT use markdown or quotes
 - Output ONLY the single commit message line, nothing else`;
 
-    // Use --attach to connect to running server
-    // Pass prompt via stdin using '-' to avoid shell escaping issues
     const args = [
       'run',
       '--attach',
@@ -294,7 +371,6 @@ Rules:
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
-    // Write prompt to stdin and close it
     child.stdin?.write(prompt);
     child.stdin?.end();
 
@@ -309,19 +385,21 @@ Rules:
       stderr += data.toString();
     });
 
-    // Timeout after 30 seconds (should be faster with server)
     const timeout = setTimeout(() => {
       child.kill();
-      reject(new Error('Command timed out after 30 seconds'));
+      reject(new Error('Request timed out after 30 seconds'));
     }, 30000);
 
     child.on('close', (code) => {
       clearTimeout(timeout);
 
       if (code !== 0) {
-        reject(
-          new Error(`Command exited with code ${code}: ${stderr || stdout}`)
-        );
+        // Check for connection errors
+        if (stderr.includes('ECONNREFUSED') || stderr.includes('connect')) {
+          reject(new Error('Server connection lost. Please try again.'));
+          return;
+        }
+        reject(new Error(stderr || stdout || `Exit code ${code}`));
         return;
       }
 
@@ -343,7 +421,7 @@ Rules:
       const message = textParts.join('').trim();
 
       if (!message) {
-        reject(new Error('No commit message generated'));
+        reject(new Error('No response from model'));
         return;
       }
 
@@ -352,22 +430,13 @@ Rules:
 
     child.on('error', (error) => {
       clearTimeout(timeout);
-      if (error.message.includes('ENOENT')) {
-        reject(
-          new Error(
-            'opencode CLI not found. Please install it or configure the path in settings.'
-          )
-        );
-      } else {
-        reject(error);
-      }
+      reject(error);
     });
   });
 }
 
 export function deactivate() {
-  for (const [, server] of servers) {
-    server.process.kill();
+  for (const [workspacePath] of servers) {
+    stopServer(workspacePath);
   }
-  servers.clear();
 }
