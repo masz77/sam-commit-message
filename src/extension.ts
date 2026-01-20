@@ -15,6 +15,27 @@ function getPortForWorkspace(workspacePath: string): number {
   return BASE_PORT + offset;
 }
 
+function runGitCommand(cwd: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    
+    child.stdout.on('data', (data) => { stdout += data.toString(); });
+    child.stderr.on('data', (data) => { stderr += data.toString(); });
+    
+    child.on('close', (code) => {
+      if (code !== 0) {
+        reject(new Error(`git ${args[0]} failed: ${stderr}`));
+      } else {
+        resolve(stdout);
+      }
+    });
+    
+    child.on('error', (err) => reject(err));
+  });
+}
+
 export function activate(context: vscode.ExtensionContext) {
   const generateCommand = vscode.commands.registerCommand(
     'sam-commit-message.generateMessage',
@@ -154,6 +175,13 @@ async function generateCommitMessage(): Promise<void> {
     return;
   }
 
+  // Get git diff content from the extension (since the model cannot run git commands)
+  const diffStat = await runGitCommand(workspaceRoot, ['diff', '--cached', '--stat']);
+  const diffContent = await runGitCommand(workspaceRoot, ['diff', '--cached', '-U2']);
+  
+  // Truncate diff content if too long (keep first ~100 lines worth)
+  const diffLines = diffContent.split('\n').slice(0, 100).join('\n');
+
   // Get configuration
   const config = vscode.workspace.getConfiguration('sam-commit-message');
   const cliPath = config.get<string>('cliPath', 'opencode');
@@ -184,7 +212,7 @@ async function generateCommitMessage(): Promise<void> {
 
         // Call opencode CLI with --attach
         progress.report({ message: 'Generating...' });
-        const message = await callOpencodeCLI(cliPath, model, serverUrl);
+        const message = await callOpencodeCLI(cliPath, model, serverUrl, diffStat, diffLines);
         console.log('Generated message:', message);
 
         if (message) {
@@ -206,33 +234,35 @@ async function generateCommitMessage(): Promise<void> {
 function callOpencodeCLI(
   cliPath: string,
   model: string,
-  serverUrl: string
+  serverUrl: string,
+  diffStat: string,
+  diffContent: string
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    const prompt = `Generate a git commit message for staged changes.
+    const prompt = `You are a commit message generator. Your ONLY job is to output a single commit message line.
 
-Instructions:
-1. Run: git diff --cached --stat
-2. Run: git diff --cached -U2 -- '*.ts' '*.tsx' '*.js' | head -150
+Here is the git diff --cached --stat:
+${diffStat}
 
-Format: <type>(<scope>): <description>
+Here is the git diff --cached -U2 (truncated):
+${diffContent}
 
-Types: feat|fix|refactor|style|docs|test|chore
-Scopes: ui|api|db|auth|forms|or feature name
+Output a conventional commit message in this exact format:
+<type>(<scope>): <short description>
+
+Types: feat, fix, refactor, style, docs, test, chore
+Scope: infer from files (ui, api, db, auth, extension, config, etc.)
 
 Rules:
-- Lowercase, no period, imperative mood ("add" not "added")
-- Under 72 chars total
-- Focus on WHAT changed
-
-Examples:
-feat(ui): add loading spinner to submit button
-fix(api): handle null response in tender fetch
-refactor(forms): simplify validation logic
-
-Output ONLY the commit message. No explanation, no markdown, no quotes, no Co-Authored-By.`;
+- Lowercase, no period at end
+- Imperative mood ("add" not "added")  
+- Max 72 characters total
+- DO NOT add any explanation
+- DO NOT use markdown or quotes
+- Output ONLY the single commit message line, nothing else`;
 
     // Use --attach to connect to running server
+    // Pass prompt via stdin using '-' to avoid shell escaping issues
     const args = [
       'run',
       '--attach',
@@ -241,7 +271,7 @@ Output ONLY the commit message. No explanation, no markdown, no quotes, no Co-Au
       'json',
       '--model',
       model,
-      prompt,
+      '-',
     ];
 
     console.log('Running:', cliPath, args);
@@ -249,8 +279,12 @@ Output ONLY the commit message. No explanation, no markdown, no quotes, no Co-Au
     const child = spawn(cliPath, args, {
       env: process.env,
       shell: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
     });
+
+    // Write prompt to stdin and close it
+    child.stdin?.write(prompt);
+    child.stdin?.end();
 
     let stdout = '';
     let stderr = '';
