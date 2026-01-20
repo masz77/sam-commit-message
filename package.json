@@ -1,9 +1,13 @@
 {
-  "name": "sam-commit-message",
-  "displayName": "Sam Commit Message",
-  "description": "One-click AI commit message generation",
+  "name": "commit-message",
+  "displayName": "Commit Message",
+  "description": "One-click AI commit message generation using OpenCode",
   "version": "0.1.0",
-  "publisher": "sam",
+  "publisher": "masz77",
+  "author": {
+    "name": "masz77",
+    "url": "https://github.com/masz77"
+  },
   "engines": {
     "vscode": "^1.80.0"
   },
@@ -25,24 +29,24 @@
   "contributes": {
     "commands": [
       {
-        "command": "sam-commit-message.generateMessage",
+        "command": "commit-message.generate",
         "title": "Generate Commit Message",
-        "icon": "$(star)"
+        "icon": "$(sparkle)"
       }
     ],
     "menus": {
       "scm/title": [
         {
-"command": "sam-commit-message.generateMessage",
+          "command": "commit-message.generate",
           "group": "navigation",
           "when": "scmProvider == git"
         }
       ]
     },
     "configuration": {
-      "title": "Sam Commit Message",
+      "title": "Commit Message",
       "properties": {
-        "sam-commit-message.model": {
+        "commit-message.model": {
           "type": "string",
           "default": "minimax",
           "enum": [
@@ -57,7 +61,7 @@
           ],
           "description": "AI model to use for commit message generation"
         },
-        "sam-commit-message.cliPath": {
+        "commit-message.cliPath": {
           "type": "string",
           "default": "opencode",
           "description": "Path to the opencode CLI executable"
@@ -82,7 +86,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/sam/sam-commit-message"
+    "url": "https://github.com/masz77/commit-message"
+  },
+  "homepage": "https://github.com/masz77/commit-message#readme",
+  "bugs": {
+    "url": "https://github.com/masz77/commit-message/issues"
   },
   "license": "MIT"
 }

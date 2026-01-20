@@ -1,6 +1,6 @@
-# OpenCode Commit
+# Commit Message
 
-One-click AI commit message generation for VS Code using the `opencode` CLI.
+One-click AI commit message generation for VS Code using the [OpenCode CLI](https://github.com/opencodeco/opencode).
 
 ## Features
 
@@ -10,7 +10,7 @@ One-click AI commit message generation for VS Code using the `opencode` CLI.
 
 ## Requirements
 
-- [opencode CLI](https://github.com/opencode/opencode) must be installed and available in your PATH
+- [OpenCode CLI](https://github.com/opencodeco/opencode) must be installed and available in your PATH
 - Git extension must be enabled in VS Code
 
 ## Usage
@@ -23,15 +23,15 @@ One-click AI commit message generation for VS Code using the `opencode` CLI.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `opencode-commit.model` | `minimax` | AI model to use (`minimax`, `glm`, `glx`) |
-| `opencode-commit.cliPath` | `opencode` | Path to the opencode CLI executable |
+| `commit-message.model` | `minimax` | AI model to use (`minimax`, `glm`, `glx`) |
+| `commit-message.cliPath` | `opencode` | Path to the opencode CLI executable |
 
 ## Installation
 
 ### From VSIX
 
 ```bash
-code --install-extension opencode-commit-0.1.0.vsix
+code --install-extension commit-message-0.1.0.vsix
 ```
 
 ### Development
@@ -41,3 +41,7 @@ npm install
 npm run compile
 # Press F5 in VS Code to launch Extension Development Host
 ```
+
+## License
+
+MIT - see [LICENSE](LICENSE) for details.

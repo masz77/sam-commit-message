@@ -38,7 +38,7 @@ function runGitCommand(cwd: string, args: string[]): Promise<string> {
 
 export function activate(context: vscode.ExtensionContext) {
   const generateCommand = vscode.commands.registerCommand(
-    'sam-commit-message.generateMessage',
+    'commit-message.generate',
     async () => {
       await generateCommitMessage();
     }
@@ -183,7 +183,7 @@ async function generateCommitMessage(): Promise<void> {
   const diffLines = diffContent.split('\n').slice(0, 100).join('\n');
 
   // Get configuration
-  const config = vscode.workspace.getConfiguration('sam-commit-message');
+  const config = vscode.workspace.getConfiguration('commit-message');
   const cliPath = config.get<string>('cliPath', 'opencode');
   const modelShortName = config.get<string>('model', 'minimax');
 
