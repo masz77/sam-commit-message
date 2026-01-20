@@ -1,0 +1,88 @@
+{
+  "name": "sam-commit-message",
+  "displayName": "Sam Commit Message",
+  "description": "One-click AI commit message generation",
+  "version": "0.1.0",
+  "publisher": "sam",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "SCM Providers",
+    "Other"
+  ],
+  "keywords": [
+    "git",
+    "commit",
+    "ai",
+    "opencode",
+    "scm"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "sam-commit-message.generateMessage",
+        "title": "Generate Commit Message",
+        "icon": "$(star)"
+      }
+    ],
+    "menus": {
+      "scm/title": [
+        {
+"command": "sam-commit-message.generateMessage",
+          "group": "navigation",
+          "when": "scmProvider == git"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Sam Commit Message",
+      "properties": {
+        "sam-commit-message.model": {
+          "type": "string",
+          "default": "minimax",
+          "enum": [
+            "minimax",
+            "glm",
+            "glx"
+          ],
+          "enumDescriptions": [
+            "MiniMax 2.1",
+            "GLM Model",
+            "GLX Model"
+          ],
+          "description": "AI model to use for commit message generation"
+        },
+        "sam-commit-message.cliPath": {
+          "type": "string",
+          "default": "opencode",
+          "description": "Path to the opencode CLI executable"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "bundle:vsix": "tsc -p ./ && bun x vsce package",
+    "watch": "tsc -watch -p ./",
+    "lint": "eslint src --ext ts"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.80.0",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "eslint": "^8.0.0",
+    "typescript": "^5.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sam/sam-commit-message"
+  },
+  "license": "MIT"
+}
